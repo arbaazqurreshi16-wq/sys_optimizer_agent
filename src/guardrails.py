@@ -1,13 +1,19 @@
-"""Guardrails: single-instance PID lock and gated reboot scheduling.
+"""Guardrails: PID lockfile + permanently disabled restarts.
 
-Follows AGENTS.md §4/§5: never force-kill, never reboot blindly, fail
-closed on unknown measurements, and handle lockfile I/O errors without
-crashing. Standard library only.
+Strictly non-disruptive mode (AGENTS.md §4):
+- The PID lock still prevents overlapping optimizer runs.
+- Restarts are **permanently disabled in non-disruptive mode**: this module
+  contains no reboot/restart command at all and
+  :func:`evaluate_and_schedule_restart` always reports ``disabled`` —
+  under every condition, including ``allow_restart=True``,
+  ``force_linux_reboot=True``, a hostile ``config``, or exceeded
+  uptime/RAM thresholds. Nothing here closes files/applications, kills
+  processes, or changes system settings.
 """
 
 import logging
 import os
-import subprocess
+import subprocess  # noqa: F401  (kept as a patch target; intentionally never called)
 import sys
 import time
 from contextlib import contextmanager
@@ -24,9 +30,10 @@ _DEFAULT_MAX_UPTIME_HOURS = 72
 _DEFAULT_MIN_FREE_RAM_PERCENT = 15.0
 _DEFAULT_RESTART_GRACE_SECONDS = 90
 
-_WINDOWS_MESSAGE = (
-    "SysOptimizer: High uptime & low memory. Run 'shutdown /a' to cancel."
+RESTART_DISABLED_REASON = (
+    "Restarts are permanently disabled in non-disruptive mode"
 )
+PERMANENTLY_DISABLED_REASON = RESTART_DISABLED_REASON
 
 
 class AlreadyRunningError(RuntimeError):
@@ -58,7 +65,8 @@ class PIDLock:
     ``stale_seconds`` (default 60 minutes) raises
     :class:`AlreadyRunningError`; an older lock is removed automatically
     and replaced. On exit the lockfile is removed (only if it still
-    contains this process's PID).
+    contains this process's PID). The lock never signals, closes, or
+    otherwise disturbs any other process.
     """
 
     def __init__(self, lock_path=None, stale_seconds=STALE_LOCK_SECONDS,
@@ -184,13 +192,12 @@ acquire_lock = pid_lock
 
 
 class RestartStatus(dict):
-    """Structured restart status dict.
+    """Structured restart status dict (non-disruptive mode).
 
-    Behaves as a plain ``dict`` with a ``status`` key (one of
-    ``disabled``, ``not_needed``, ``dry_run_would_restart``,
-    ``scheduled``), exposes ``.status``, compares equal to its status
-    string (``status == "disabled"``), and is truthy only when a restart
-    was actually scheduled.
+    Behaves as a plain ``dict`` whose ``status`` is always ``disabled``
+    now, exposes ``.status``, compares equal to its status string
+    (``status == "disabled"``), and is never truthy because no restart
+    is ever scheduled.
     """
 
     @property
@@ -262,39 +269,29 @@ def _ram_used_percent(metrics):
     return None
 
 
-def _grace_seconds_value(raw):
-    try:
-        return int(round(float(raw)))
-    except (TypeError, ValueError):
-        return _DEFAULT_RESTART_GRACE_SECONDS
-
-
-def _linux_reboot_command(grace_seconds):
-    # shutdown(8) takes whole minutes; round up so the delay is never
-    # shorter than the configured grace window. Abortable via shutdown -c.
-    minutes = int((int(grace_seconds) + 59) // 60) or 1
-    return ["shutdown", "-r", "+%d" % minutes]
-
-
 def evaluate_and_schedule_restart(metrics, config, allow_restart=False,
                                   dry_run=False, force_linux_reboot=False):
-    """Evaluate the reboot gate and, if permitted, schedule a reboot.
+    """Report the restart status — always ``disabled``, never act.
 
-    A restart triggers only when **all** hold: ``allow_restart`` is true,
-    ``uptime_hours >= max_uptime_hours_for_restart``, and
-    ``(100 - ram_used_percent) < min_free_ram_percent``. Missing or
-    non-numeric measurements fail closed (no restart).
+    Restarts are permanently disabled in non-disruptive mode. This
+    function never triggers a restart, closes anything, kills any
+    process, or changes any system setting — under *any* condition:
+    ``allow_restart=True``, ``force_linux_reboot=True``, a config with
+    ``allow_restart: true``, ``dry_run=False``, or exceeded uptime/RAM
+    thresholds all make no difference. The requested flags are recorded
+    for transparency/logging only.
 
-    Windows schedules ``shutdown /r /t <grace> /c "...shutdown /a..."``.
-    On other platforms a recommendation is logged and nothing is forced
-    unless ``force_linux_reboot`` is true. With ``dry_run`` nothing is
-    executed. Returns a :class:`RestartStatus` dict whose ``status`` is
-    one of ``disabled``, ``not_needed``, ``dry_run_would_restart`` or
-    ``scheduled`` (command failures are reported as ``not_needed`` with
-    ``restart_scheduled=False`` and error fields).
+    Returns a :class:`RestartStatus` dict with ``status == "disabled"``,
+    ``restart_scheduled == False``, ``command_executed == False``,
+    ``command is None`` and reason
+    ``"Restarts are permanently disabled in non-disruptive mode"``,
+    plus the measured/threshold values that were supplied.
     """
     config = config if isinstance(config, dict) else {}
     metrics = metrics if isinstance(metrics, dict) else {}
+
+    allow_requested = bool(allow_restart or config.get("allow_restart"))
+    force_requested = bool(force_linux_reboot or config.get("force_linux_reboot"))
 
     max_uptime = _config_number(
         config,
@@ -305,162 +302,60 @@ def evaluate_and_schedule_restart(metrics, config, allow_restart=False,
     min_free = _config_number(
         config, ("min_free_ram_percent",), _DEFAULT_MIN_FREE_RAM_PERCENT
     )
-    grace_raw = _config_number(
+    grace_seconds = _config_number(
         config, ("restart_grace_seconds",), _DEFAULT_RESTART_GRACE_SECONDS
     )
-    grace_seconds = _grace_seconds_value(grace_raw)
-    # An explicit config key may also authorise a Linux reboot; the
-    # CLI flag of the same name takes the same meaning.
-    if not force_linux_reboot and config.get("force_linux_reboot"):
-        force_linux_reboot = True
+    grace_value = int(round(grace_seconds))
 
     uptime_hours = _uptime_hours(metrics)
     ram_used = _ram_used_percent(metrics)
     free_ram = (100.0 - ram_used) if ram_used is not None else None
 
-    is_windows = sys.platform.startswith("win")
-    conditions_met = (
-        uptime_hours is not None
-        and free_ram is not None
-        and uptime_hours >= max_uptime
-        and free_ram < min_free
+    result = RestartStatus(
+        {
+            "status": "disabled",
+            "result": "disabled",
+            "action": "disabled",
+            "reason": RESTART_DISABLED_REASON,
+            "mode": "non_disruptive",
+            "non_disruptive_mode": True,
+            "permanently_disabled": True,
+            "allow_restart": False,
+            "allow_restart_requested": allow_requested,
+            "allow_restart_effective": False,
+            "force_linux_reboot": False,
+            "force_linux_reboot_requested": force_requested,
+            "dry_run": bool(dry_run),
+            "restart_scheduled": False,
+            "scheduled": False,
+            "command_executed": False,
+            "restart_recommended": False,
+            "uptime_hours": (
+                round(uptime_hours, 2) if uptime_hours is not None else None
+            ),
+            "system_uptime_hours": (
+                round(uptime_hours, 2) if uptime_hours is not None else None
+            ),
+            "ram_used_percent": round(ram_used, 2) if ram_used is not None else None,
+            "free_ram_percent": round(free_ram, 2) if free_ram is not None else None,
+            "max_uptime_hours_for_restart": max_uptime,
+            "min_free_ram_percent": min_free,
+            "restart_grace_seconds": grace_value,
+            "platform": sys.platform,
+            "command": None,
+            "returncode": None,
+            "error": None,
+            "error_type": None,
+        }
     )
 
-    command = None
-    if conditions_met:
-        if is_windows:
-            command = [
-                "shutdown", "/r", "/t", str(grace_seconds),
-                "/c", _WINDOWS_MESSAGE,
-            ]
-        elif force_linux_reboot:
-            command = _linux_reboot_command(grace_seconds)
-
-    def build(status, reason, scheduled=False, executed=False, error=None,
-              returncode=None, include_command=True):
-        return RestartStatus(
-            {
-                "status": status,
-                "result": status,
-                "action": status,
-                "reason": reason,
-                "allow_restart": bool(allow_restart),
-                "dry_run": bool(dry_run),
-                "restart_scheduled": bool(scheduled),
-                "scheduled": bool(scheduled),
-                "command_executed": bool(executed),
-                "restart_recommended": bool(allow_restart and conditions_met),
-                "uptime_hours": (
-                    round(uptime_hours, 2) if uptime_hours is not None else None
-                ),
-                "system_uptime_hours": (
-                    round(uptime_hours, 2) if uptime_hours is not None else None
-                ),
-                "ram_used_percent": round(ram_used, 2) if ram_used is not None else None,
-                "free_ram_percent": round(free_ram, 2) if free_ram is not None else None,
-                "max_uptime_hours_for_restart": max_uptime,
-                "min_free_ram_percent": min_free,
-                "restart_grace_seconds": grace_seconds,
-                "platform": sys.platform,
-                "command": command if include_command else None,
-                "returncode": returncode if isinstance(returncode, int) else None,
-                "error": (str(error) if error is not None else None),
-                "error_type": (type(error).__name__ if error is not None else None),
-            }
-        )
-
-    if not allow_restart:
-        result = build("disabled", "Restart disabled (allow_restart=False)",
-                       include_command=False)
-        logger.info("restart_evaluation status=disabled reason=%s", result["reason"])
-        return result
-
-    if uptime_hours is None or ram_used is None:
-        result = build(
-            "not_needed",
-            "Missing uptime/RAM measurements; failing closed (no restart)",
-        )
-        logger.info("restart_evaluation status=not_needed reason=%s", result["reason"])
-        return result
-
-    if not conditions_met:
-        result = build(
-            "not_needed",
-            "Thresholds not met: uptime_hours=%.2f (max %.2f), "
-            "free_ram_percent=%.2f (min %.2f)"
-            % (uptime_hours, max_uptime, free_ram, min_free),
-        )
-        logger.info("restart_evaluation status=not_needed reason=%s", result["reason"])
-        return result
-
-    if dry_run:
-        result = build(
-            "dry_run_would_restart",
-            "Conditions met; would schedule restart after %ds grace "
-            "(dry-run, nothing executed)" % grace_seconds,
-        )
-        logger.info("restart_evaluation status=dry_run_would_restart uptime_hours=%.2f "
-                    "free_ram_percent=%.2f grace_seconds=%s",
-                    uptime_hours, free_ram, grace_seconds)
-        return result
-
-    if not is_windows and not force_linux_reboot:
-        result = build(
-            "not_needed",
-            "Linux/non-Windows: reboot recommended (uptime_hours=%.2f, "
-            "free_ram_percent=%.2f) but not forced; pass "
-            "--force-linux-reboot to schedule it" % (uptime_hours, free_ram),
-        )
-        logger.warning(
-            "Reboot recommended but not forced on this platform: "
-            "uptime_hours=%.2f max=%.2f free_ram_percent=%.2f min_free=%.2f "
-            "grace_seconds=%s (use --force-linux-reboot to schedule)",
-            uptime_hours, max_uptime, free_ram, min_free, grace_seconds,
-        )
-        return result
-
-    # Log the decision with both measurements and thresholds before
-    # issuing the (abortable, grace-delayed) shutdown command.
-    logger.info(
-        "restart_evaluation deciding=schedule uptime_hours=%.2f max_uptime=%.2f "
-        "ram_used_percent=%.2f free_ram_percent=%.2f min_free=%.2f "
-        "grace_seconds=%s command=%r",
-        uptime_hours, max_uptime, ram_used, free_ram, min_free,
-        grace_seconds, command,
+    message = (
+        "%s (requested_allow_restart=%s, requested_force_linux_reboot=%s); "
+        "no restart will be triggered under any condition"
+        % (RESTART_DISABLED_REASON, allow_requested, force_requested)
     )
-    try:
-        completed = subprocess.run(
-            command, timeout=15, capture_output=True, text=True, check=False
-        )
-    except (subprocess.SubprocessError, PermissionError, OSError) as exc:
-        result = build(
-            "not_needed",
-            "Restart command failed to execute: %s" % exc,
-            error=exc,
-        )
-        logger.warning("restart_command_failed error_type=%s error=%s",
-                       type(exc).__name__, exc)
-        return result
-
-    returncode = getattr(completed, "returncode", 0)
-    if isinstance(returncode, int) and returncode != 0:
-        result = build(
-            "not_needed",
-            "Restart command exited with code %d" % returncode,
-            executed=True,
-            returncode=returncode,
-        )
-        logger.warning("restart_command_failed returncode=%d", returncode)
-        return result
-
-    result = build(
-        "scheduled",
-        "Restart scheduled with %ds grace window; cancel with "
-        "'shutdown /a' (Windows) or 'shutdown -c' (Linux)" % grace_seconds,
-        scheduled=True,
-        executed=True,
-        returncode=returncode if isinstance(returncode, int) else None,
-    )
-    logger.info("restart_scheduled grace_seconds=%s command=%r",
-                grace_seconds, command)
+    if allow_requested or force_requested:
+        logger.warning(message)
+    else:
+        logger.info(message)
     return result

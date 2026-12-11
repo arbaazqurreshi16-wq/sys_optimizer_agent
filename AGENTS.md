@@ -4,6 +4,11 @@ These rules are mandatory for every human and AI contributor working in
 this repository. If a proposed change conflicts with this file, the change
 **MUST NOT** be merged until this file is explicitly amended.
 
+**Strictly non-disruptive mode is permanent.** This optimizer exists to
+quietly remove stale temporary files and report facts. It must never
+disturb open work, applications, or system state — see §4, which overrides
+any flag, config value, or threshold that suggests otherwise.
+
 ## 1. Target Hardware
 
 - The system targets **low-end laptops only**: limited RAM (assume 4 GB or
@@ -39,7 +44,7 @@ this repository. If a proposed change conflicts with this file, the change
   - No LLM inference, no cloud APIs, no HTTP clients, no telemetry beacons.
   - No `requests` / `urllib` / socket use for remote services.
   - No randomness, wall-clock-dependent branching (other than the explicit
-    uptime / age checks in §4), or environment-dependent heuristics that
+    file-age checks in §5), or environment-dependent heuristics that
     make the same inputs produce different actions.
 - The same machine state + the same `config.json` **MUST** always produce
   the same actions in the same order. Sort every directory listing,
@@ -61,55 +66,74 @@ this repository. If a proposed change conflicts with this file, the change
   optimizer (separate module / guarded entry point) so that a scheduled run
   cannot reach them accidentally.
 - `--diagnose` output is advisory only. It **MUST NOT** gain new powers:
-  it must not delete files, kill processes, flush caches, or trigger
-  reboots on its own. Any action a diagnosis recommends still goes through
-  the normal, deterministic, scheduled-path safety rules above.
+  it must not close files or applications, kill processes, change system
+  settings, flush caches, or trigger restarts on its own. Any action a
+  diagnosis recommends still goes through the normal, deterministic,
+  scheduled-path safety rules above — and §4 still forbids restart and
+  settings changes outright.
 
-## 4. Process and Reboot Safety
+## 4. Strictly Non-Disruptive Mode — No Closing, Killing, Settings, or Restarts
 
-- **Never force-kill user applications.** No `kill`, `terminate`, SIGKILL,
-  `taskkill /F`, or equivalent against user processes — directly or
-  indirectly. If a process cannot be stopped gracefully, leave it alone
-  and log it.
-- **Never perform blind restarts.** There is no "restart because it has been
-  a while", no restart on a timer, and no restart after the optimizer runs.
-- A reboot is allowed **only** when **both** conditions hold at decision
-  time (logical AND, not OR):
-  1. System uptime exceeds `max_uptime_hours_for_restart`
-     (`config.json`, default 72 hours; referred to as `max_uptime_hours`
-     in requirements), **and**
-  2. Free RAM is below `min_free_ram_percent`
-     (`config.json`, default 15.0%).
-- Every permitted reboot **MUST** be preceded by an abortable grace window
-  of `restart_grace_seconds` (default: 90 seconds; never hard-code a
-  shorter value) during which the user can cancel with Ctrl+C or an
-  explicit prompt. Aborting **MUST** clean up and exit without rebooting.
-- The reboot decision, both measured values, the thresholds compared
-  against, and the grace-window outcome **MUST** be logged (§5) before
-  any reboot is issued.
-- If either measurement cannot be obtained (e.g. `psutil` error), treat
-  the condition as **not met**. Fail closed: no reboot on unknown state.
+This section is absolute. No flag, config value, environment variable,
+threshold, platform, or dry-run combination overrides it.
+
+- **Never close open files, browser tabs, or applications.** Do not close
+  handles, windows, tabs, documents, or sockets belonging to anything else,
+  for any reason — including to release a locked temp file (§5: skip it
+  instead).
+- **Never kill processes.** No `kill`, `terminate`, SIGKILL, `taskkill /F`,
+  graceful-stop requests, or equivalent against any process, user or system,
+  directly or indirectly. Reading process metrics via `psutil` is allowed;
+  signalling processes is not.
+- **Never change system settings.** No power/network/registry/service/
+  timezone/DNS-cache or other system-state changes. In particular, DNS
+  flushing is permanently disabled in the scheduled/standard path
+  regardless of `flush_dns_cache`.
+- **Never trigger a system restart under any condition.** Restarts are
+  permanently disabled in non-disruptive mode. This holds even if
+  `--allow-restart` is passed, even if `allow_restart` is `true` in
+  `config.json`, even if `--force-linux-reboot` is passed, on Windows and
+  Linux alike, and regardless of uptime/RAM thresholds.
+- When a restart is requested by flag or config, the codepath **MUST NOT**
+  construct or run any restart command. It **MUST** instead log — in
+  structured JSONL (§6), i.e. the `restart` record with status `disabled`
+  and reason "Restarts are permanently disabled in non-disruptive mode",
+  plus the console summary — that restarts are permanently disabled, and
+  record only the requested-flag values for transparency.
+- Uptime/RAM thresholds (`max_uptime_hours_for_restart`,
+  `min_free_ram_percent`, `restart_grace_seconds`) may still be recorded
+  as informational context in logs/diagnostics, but they **MUST NOT**
+  trigger, recommend scheduling, or otherwise cause a restart.
+- The PID lock (§8/previous guardrails) remains allowed: it only prevents
+  overlapping optimizer runs and never signals or disturbs other processes.
 
 ## 5. File Operations
 
-- Every file operation (stat, list, delete, truncate, rename, cache flush)
+- Every file operation (stat, list, delete, rename, log prune)
   **MUST** handle `PermissionError` and `OSError` gracefully:
   - Catch them per-item, around the single operation.
-  - Never let one locked, vanished, or protected file crash the run.
+  - Never let one locked, vanished, or protected item crash the run.
   - Skip the item, continue with the next, and log the failure (§6).
-  - "Locked by a running app" is a normal skip, not a reason to retry
-    aggressively or to kill the locking process (see §4).
-- Cleanup targets are limited to `target_temp_paths` in `config.json`
-  (Windows `%TEMP%`, `%LOCALAPPDATA%\Temp`,
-  `%LOCALAPPDATA%\Microsoft\Windows\INetCache`, with `/tmp` as the Linux
-  fallback). Never expand cleanup to user documents, project folders, or
-  any path outside this configured list without an explicit config change.
-- Folders listed in `protected_folder_names` (default: `vscode`,
-  `opencode`, `pip`, `npm-cache`) are **never** descended into or deleted,
-  even if they appear under a target path. Match case-insensitively.
-- Prefer deleting only stale items per the configured age policy; when in
-  doubt, skip. Deletion is irreversible on HDD-era workflows — err toward
-  leaving files behind.
+  - "Locked/in-use by a running app" is a normal skip: never close its
+    handle, never retry aggressively, and never disturb/kill the locking
+    process (see §4).
+- Cleanup targets are limited to temporary/stale-cache locations only:
+  Windows `%TEMP%`, `%LOCALAPPDATA%\Temp`,
+  `%LOCALAPPDATA%\Microsoft\Windows\INetCache`, and `/tmp` on Linux
+  (the OS tempdir, e.g. `$TMPDIR`, is the same class of location).
+  `resolve_target_paths` **MUST** filter out every configured path that
+  is not one of these roots or inside one of them, and the cleaner
+  **MUST** re-check before touching any tree. Never expand cleanup to
+  user documents, project folders, browser profiles, downloads, or any
+  other location — a config entry alone does not authorise a new place.
+- Only stale items may be removed: files/subdirectories older than
+  `min_file_age_hours` in `config.json` (default: 2 hours). When in
+  doubt, skip. Deletion is irreversible on HDD-era workflows — err
+  toward leaving files behind.
+- Any file or directory whose name matches `protected_folder_names`
+  (default: `vscode`, `opencode`, `pip`, `npm-cache`) is **never**
+  descended into or deleted, even if it appears under a target path.
+  Match case-insensitively.
 - Path handling **MUST** use `os.path` / `pathlib` with `%VAR%` expansion
   (`os.path.expandvars`) so the same config works across user accounts.
 
@@ -122,7 +146,7 @@ this repository. If a proposed change conflicts with this file, the change
   - `timestamp` (ISO 8601, UTC)
   - `level` (`info` / `warn` / `error`)
   - `event` (stable snake_case name, e.g. `file_deleted`, `file_skipped`,
-    `reboot_check`, `dns_flush`)
+    `restart_disabled`, `optimizer_run`)
   - `path` or `target` when the event concerns a file/process
   - `result` (`ok` / `skipped` / `error`)
   - `error_type` and `error` when `result` is `error`
@@ -141,13 +165,18 @@ this repository. If a proposed change conflicts with this file, the change
   fallbacks matching the committed defaults.
 - Required keys and defaults:
   - `schedule_interval_hours`: 6
-  - `max_uptime_hours_for_restart`: 72
-  - `min_free_ram_percent`: 15.0
-  - `restart_grace_seconds`: 90
+  - `allow_restart`: false (restarts are permanently disabled regardless;
+    see §4)
+  - `flush_dns_cache`: false (DNS flushing is permanently disabled
+    regardless; see §4)
+  - `min_file_age_hours`: 2 (only older temp items may be removed)
   - `log_retention_days`: 14
-  - `flush_dns_cache`: true
-  - `target_temp_paths`: Windows temp locations, with `/tmp` fallback
-  - `protected_folder_names`: folders that are never touched
+  - `target_temp_paths`: `%TEMP%`, `%LOCALAPPDATA%\Temp`,
+    `%LOCALAPPDATA%\Microsoft\Windows\INetCache`, `/tmp` on Linux
+  - `protected_folder_names`: files/folders that are never touched
+  - Retained for informational logging only, never to trigger a restart:
+    `max_uptime_hours_for_restart`: 72, `min_free_ram_percent`: 15.0,
+    `restart_grace_seconds`: 90
 
 ## 8. Review Checklist
 
@@ -156,8 +185,10 @@ Before merging any change, verify:
 - [ ] Scheduled path imports only stdlib + `psutil`; no network/LLM calls.
 - [ ] `--diagnose` is the only path that can reach an LLM, and it is
       advisory-only.
-- [ ] No force-kill and no blind restart; reboot gate is uptime **AND**
-      low free RAM, with the full 90-second abortable grace window.
+- [ ] Strictly non-disruptive (§4): nothing closes files/tabs/apps, kills
+      processes, changes system settings, or triggers a restart — even
+      with `--allow-restart`, which only logs that restarts are
+      permanently disabled in non-disruptive mode.
 - [ ] Every file operation catches `PermissionError` / `OSError` per item
       and emits a JSONL record.
 - [ ] Behaviour is deterministic (sorted iteration, no randomness) and

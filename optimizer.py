@@ -1,18 +1,23 @@
-"""SysOptimizer command-line entry point.
+"""SysOptimizer command-line entry point (strictly non-disruptive).
 
 Standard (scheduled) runs are 100% deterministic, offline Python using only
 the standard library and ``psutil`` (via ``src`` modules): acquire the PID
-lock, snapshot metrics, clean configured temp paths, optionally flush DNS,
-snapshot again, evaluate the gated restart, prune old logs, append exactly
-one JSONL record to ``logs/runs.jsonl``, and print a clean summary.
+lock, snapshot metrics, clean only stale files in allowed temp locations,
+snapshot again, record that restarts are permanently disabled, prune old
+logs, append exactly one JSONL record to ``logs/runs.jsonl``, and print a
+clean summary. This mode never closes files/applications, never kills
+processes, never changes system settings (DNS flushing included), and
+never triggers a system restart under any condition — even when
+``--allow-restart`` is passed.
 
 ``--diagnose`` is a separate, read-only, advisory-only path: it summarises
 the last 10 run records into a compact report/prompt that can be inspected
 locally or piped to OpenCode (``opencode run``). It never cleans, flushes,
-reboots, or calls any LLM/API itself.
+restarts, or calls any LLM/API itself.
 """
 
 import argparse
+import inspect
 import json
 import os
 import sys
@@ -25,8 +30,13 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from src.cleaner import clean_directory, flush_dns, resolve_target_paths  # noqa: E402
-from src.guardrails import PIDLock, AlreadyRunningError, evaluate_and_schedule_restart  # noqa: E402
+from src.cleaner import clean_directory, flush_dns, resolve_target_paths  # noqa: E402,F401  (flush_dns kept importable for compat; never called)
+from src.guardrails import (  # noqa: E402
+    PIDLock,
+    AlreadyRunningError,
+    RESTART_DISABLED_REASON,
+    evaluate_and_schedule_restart,
+)
 from src.metrics import collect_system_metrics, compute_delta  # noqa: E402
 
 LOGS_DIR = BASE_DIR / "logs"
@@ -38,11 +48,13 @@ _DEFAULT_LOCK_PATH = LOCK_PATH
 
 DEFAULT_CONFIG = {
     "schedule_interval_hours": 6,
+    "allow_restart": False,
+    "flush_dns_cache": False,
+    "min_file_age_hours": 2,
     "max_uptime_hours_for_restart": 72,
     "min_free_ram_percent": 15.0,
     "restart_grace_seconds": 90,
     "log_retention_days": 14,
-    "flush_dns_cache": True,
     "target_temp_paths": [
         "%TEMP%",
         r"%LOCALAPPDATA%\Temp",
@@ -246,14 +258,14 @@ def build_parser():
         description="Deterministic, offline system optimizer (see AGENTS.md).",
     )
     parser.add_argument("--dry-run", action="store_true",
-                        help="Report what would be done without deleting, "
-                             "flushing DNS, pruning logs, or rebooting.")
+                        help="Report what would be removed without deleting "
+                             "files or pruning logs.")
     parser.add_argument("--allow-restart", action="store_true",
-                        help="Allow the gated restart evaluation to schedule "
-                             "a reboot when uptime/RAM thresholds are met.")
+                        help="Accepted for compatibility but inert: restarts "
+                             "are permanently disabled in non-disruptive mode.")
     parser.add_argument("--force-linux-reboot", action="store_true",
-                        help="On Linux, allow scheduling a reboot when the "
-                             "restart gate is met (ignored on Windows).")
+                        help="Accepted for compatibility but inert: restarts "
+                             "are permanently disabled in non-disruptive mode.")
     parser.add_argument("--config", default="config.json",
                         help="Path to config.json (default: config.json).")
     parser.add_argument("--diagnose", action="store_true",
@@ -313,11 +325,81 @@ def _cleanup_totals(results):
     return totals
 
 
+def _min_file_age_hours(config):
+    raw = config.get("min_file_age_hours", 2) if isinstance(config, dict) else 2
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = 2.0
+    return value if value >= 0 else 0.0
+
+
+def _call_clean_directory(target, protected, dry_run, min_age_hours):
+    """Call clean_directory, passing the age only if it accepts it."""
+    kwargs = {}
+    try:
+        parameters = inspect.signature(clean_directory).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    accepts_any = any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in parameters.values()
+    )
+    if "min_file_age_hours" in parameters or accepts_any:
+        kwargs["min_file_age_hours"] = min_age_hours
+    elif "min_age_hours" in parameters:
+        kwargs["min_age_hours"] = min_age_hours
+    return clean_directory(target, protected, dry_run=dry_run, **kwargs)
+
+
+def _non_disruptive_restart_record(raw, allow_requested, force_requested):
+    """Force any restart-evaluation result into the disabled shape.
+
+    Defense in depth: whatever evaluate_and_schedule_restart (or a
+    patched replacement) returns, the recorded outcome is always
+    ``disabled`` with no command, because restarts are permanently
+    disabled in non-disruptive mode.
+    """
+    record = dict(raw) if isinstance(raw, dict) else {"status": str(raw)}
+    record.update(
+        {
+            "status": "disabled",
+            "result": "disabled",
+            "action": "disabled",
+            "reason": RESTART_DISABLED_REASON,
+            "mode": "non_disruptive",
+            "non_disruptive_mode": True,
+            "permanently_disabled": True,
+            "allow_restart": False,
+            "allow_restart_requested": bool(allow_requested),
+            "allow_restart_effective": False,
+            "force_linux_reboot": False,
+            "force_linux_reboot_requested": bool(force_requested),
+            "restart_scheduled": False,
+            "scheduled": False,
+            "command_executed": False,
+            "restart_recommended": False,
+            "command": None,
+            "returncode": None,
+        }
+    )
+    return record
+
+
 def _perform_run(args, config, config_path):
     """Run all steps (lock already held) and build the JSONL record."""
     dry_run = bool(getattr(args, "dry_run", False))
-    allow_restart = bool(getattr(args, "allow_restart", False))
-    force_linux = bool(getattr(args, "force_linux_reboot", False))
+    # Requested ≠ effective: flags/config are recorded for transparency,
+    # but restarts (and DNS flushing) stay permanently disabled (§4).
+    allow_requested = bool(getattr(args, "allow_restart", False)) or (
+        bool(config.get("allow_restart")) if isinstance(config, dict) else False
+    )
+    force_requested = bool(getattr(args, "force_linux_reboot", False)) or (
+        bool(config.get("force_linux_reboot")) if isinstance(config, dict) else False
+    )
+    dns_requested = (
+        bool(config.get("flush_dns_cache")) if isinstance(config, dict) else False
+    )
+    min_age_hours = _min_file_age_hours(config)
     errors = []
 
     before = _run_step("collect_before", collect_system_metrics, {}, errors)
@@ -329,8 +411,8 @@ def _perform_run(args, config, config_path):
     for target in resolve_target_paths(config):
         single = _run_step(
             "cleanup:%s" % target,
-            lambda target=target: clean_directory(
-                target, protected, dry_run=dry_run
+            lambda target=target: _call_clean_directory(
+                target, protected, dry_run, min_age_hours
             ),
             {
                 "path": str(target),
@@ -350,18 +432,17 @@ def _perform_run(args, config, config_path):
         })
     cleanup_totals = _cleanup_totals(cleanup_results)
 
-    dns_enabled = bool(config.get("flush_dns_cache", True)) \
-        if isinstance(config, dict) else True
-    dns_flushed = False
-    if dns_enabled:
-        dns_result = _run_step(
-            "dns_flush", lambda: flush_dns(dry_run=dry_run), False, errors
-        )
-        dns_flushed = bool(dns_result) and not dry_run
+    # DNS flushing changes system state and is permanently disabled in
+    # non-disruptive mode (§4): flush_dns is intentionally never called,
+    # whatever config/flags request.
     dns_record = {
-        "enabled": dns_enabled,
+        "enabled": False,
+        "effective_enabled": False,
+        "requested_enabled": dns_requested,
+        "permanently_disabled": True,
+        "non_disruptive_mode": True,
         "dry_run": dry_run,
-        "flushed": dns_flushed,
+        "flushed": False,
     }
 
     after = _run_step("collect_after", collect_system_metrics, {}, errors)
@@ -375,23 +456,25 @@ def _perform_run(args, config, config_path):
     if not isinstance(delta, dict):
         delta = {"ram_freed_mb": 0.0, "disk_freed_mb": 0.0}
 
-    extra_kwargs = {"force_linux_reboot": True} if force_linux else {}
+    # evaluate_and_schedule_restart always reports "disabled" now; the
+    # result is additionally sanitised here so no restart can ever be
+    # recorded (or triggered) through this path (§4).
+    extra_kwargs = {"force_linux_reboot": True} if force_requested else {}
     restart_raw = _run_step(
         "restart_evaluation",
         lambda: evaluate_and_schedule_restart(
             after, config,
-            allow_restart=allow_restart,
+            allow_restart=allow_requested,
             dry_run=dry_run,
             **extra_kwargs,
         ),
-        {"status": "not_needed", "restart_scheduled": False,
-         "reason": "Restart evaluation failed; failing closed"},
+        {"status": "disabled", "restart_scheduled": False,
+         "reason": RESTART_DISABLED_REASON},
         errors,
     )
-    if isinstance(restart_raw, dict):
-        restart_record = dict(restart_raw)
-    else:
-        restart_record = {"status": str(restart_raw), "restart_scheduled": False}
+    restart_record = _non_disruptive_restart_record(
+        restart_raw, allow_requested, force_requested
+    )
 
     retention = config.get("log_retention_days", 14) if isinstance(config, dict) else 14
     pruning = _run_step(
@@ -413,8 +496,17 @@ def _perform_run(args, config, config_path):
         "event": "optimizer_run",
         "result": "error" if errors else "ok",
         "dry_run": dry_run,
-        "allow_restart": allow_restart,
-        "force_linux_reboot": force_linux,
+        "mode": "non_disruptive",
+        "non_disruptive_mode": True,
+        "restarts_permanently_disabled": True,
+        "allow_restart": False,
+        "allow_restart_requested": allow_requested,
+        "allow_restart_effective": False,
+        "force_linux_reboot": False,
+        "force_linux_reboot_requested": force_requested,
+        "flush_dns_cache": False,
+        "flush_dns_cache_requested": dns_requested,
+        "min_file_age_hours": min_age_hours,
         "config_path": str(config_path),
         "before": before,
         "after": after,
@@ -425,7 +517,7 @@ def _perform_run(args, config, config_path):
         "cleanup_results": cleanup_results,
         "cleanup_totals": cleanup_totals,
         "dns_flush": dns_record,
-        "dns_flushed": dns_flushed,
+        "dns_flushed": False,
         "restart": restart_record,
         "restart_status": restart_record.get("status"),
         "log_pruning": pruning,
@@ -446,12 +538,9 @@ def format_summary(record):
 
     if record.get("dns_flushed"):
         dns_text = "flushed"
-    elif not dns.get("enabled", True):
-        dns_text = "disabled"
-    elif record.get("dry_run"):
-        dns_text = "dry-run (not executed)"
     else:
-        dns_text = "not flushed"
+        # DNS flushing is permanently disabled in non-disruptive mode.
+        dns_text = "disabled (non-disruptive mode)"
 
     lines = [
         "SysOptimizer run complete (%s)" % ("dry-run" if record.get("dry_run") else "standard"),
@@ -478,7 +567,7 @@ def _print_summary(record):
 
 # --------------------------------------------------------------------------
 # --diagnose: separate, read-only, advisory-only path (AGENTS.md §3).
-# No cleaning, DNS flush, reboot, locking, or LLM/API call happens here;
+# No cleaning, DNS flush, restart, locking, or LLM/API call happens here;
 # the output is a compact prompt/report for local inspection or piping
 # into OpenCode, e.g. `python optimizer.py --diagnose | opencode run`.
 # --------------------------------------------------------------------------
@@ -747,8 +836,9 @@ def build_diagnose_report(entries=None, runs_path=None):
     lines.append(
         "Diagnose the SysOptimizer trends above. Identify likely causes of "
         "low free RAM / disk pressure and recurring memory-heavy processes. "
-        "Suggest safe, read-only next checks only: do not delete files, "
-        "kill processes, flush caches, or reboot."
+        "Suggest safe, read-only next checks only: do not close open "
+        "files or applications, kill processes, change system settings, "
+        "flush caches, or restart/reboot."
     )
     lines.append("")
     lines.append("Recent runs (compact):")

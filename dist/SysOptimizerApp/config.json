@@ -1,0 +1,21 @@
+{
+  "schedule_interval_hours": 6,
+  "allow_restart": false,
+  "flush_dns_cache": false,
+  "min_file_age_hours": 2,
+  "log_retention_days": 14,
+  "target_temp_paths": [
+    "%TEMP%",
+    "%LOCALAPPDATA%\\Temp",
+    "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache"
+  ],
+  "protected_folder_names": [
+    "vscode",
+    "opencode",
+    "pip",
+    "npm-cache",
+    "Code",
+    "BraveSoftware",
+    "Google"
+  ]
+}

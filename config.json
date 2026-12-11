@@ -1,20 +1,21 @@
 {
   "schedule_interval_hours": 6,
-  "max_uptime_hours_for_restart": 72,
-  "min_free_ram_percent": 15.0,
-  "restart_grace_seconds": 90,
+  "allow_restart": false,
+  "flush_dns_cache": false,
+  "min_file_age_hours": 2,
   "log_retention_days": 14,
-  "flush_dns_cache": true,
   "target_temp_paths": [
     "%TEMP%",
     "%LOCALAPPDATA%\\Temp",
-    "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache",
-    "/tmp"
+    "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache"
   ],
   "protected_folder_names": [
     "vscode",
     "opencode",
     "pip",
-    "npm-cache"
+    "npm-cache",
+    "Code",
+    "BraveSoftware",
+    "Google"
   ]
 }
