@@ -152,7 +152,6 @@ imports:
  &#8226;   <a href="#functools">functools</a>
  &#8226;   <a href="#genericpath">genericpath</a>
  &#8226;   <a href="#heapq">heapq</a>
- &#8226;   <a href="#inspect">inspect</a>
  &#8226;   <a href="#io">io</a>
  &#8226;   <a href="#json">json</a>
  &#8226;   <a href="#keyword">keyword</a>
@@ -163,6 +162,7 @@ imports:
  &#8226;   <a href="#os">os</a>
  &#8226;   <a href="#pathlib">pathlib</a>
  &#8226;   <a href="#posixpath">posixpath</a>
+ &#8226;   <a href="#psutil">psutil</a>
  &#8226;   <a href="#pyi_rth_inspect.py">pyi_rth_inspect.py</a>
  &#8226;   <a href="#re">re</a>
  &#8226;   <a href="#re._casefix">re._casefix</a>
@@ -170,17 +170,17 @@ imports:
  &#8226;   <a href="#re._constants">re._constants</a>
  &#8226;   <a href="#re._parser">re._parser</a>
  &#8226;   <a href="#reprlib">reprlib</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
+ &#8226;   <a href="#shutil">shutil</a>
  &#8226;   <a href="#sre_compile">sre_compile</a>
  &#8226;   <a href="#sre_constants">sre_constants</a>
  &#8226;   <a href="#sre_parse">sre_parse</a>
  &#8226;   <a href="#stat">stat</a>
+ &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#sys">sys</a>
  &#8226;   <a href="#time">time</a>
  &#8226;   <a href="#traceback">traceback</a>
  &#8226;   <a href="#types">types</a>
+ &#8226;   <a href="#typing">typing</a>
  &#8226;   <a href="#warnings">warnings</a>
  &#8226;   <a href="#weakref">weakref</a>
 
@@ -1564,7 +1564,6 @@ imported by:
  &#8226;   <a href="#importlib.resources.readers">importlib.resources.readers</a>
  &#8226;   <a href="#psutil">psutil</a>
  &#8226;   <a href="#psutil._pswindows">psutil._pswindows</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
  &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#traceback">traceback</a>
  &#8226;   <a href="#typing">typing</a>
@@ -1739,7 +1738,6 @@ imported by:
  &#8226;   <a href="#email.utils">email.utils</a>
  &#8226;   <a href="#optimizer.py">optimizer.py</a>
  &#8226;   <a href="#psutil">psutil</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
 
   </div>
 
@@ -5653,7 +5651,6 @@ imported by:
  &#8226;   <a href="#dataclasses">dataclasses</a>
  &#8226;   <a href="#importlib.metadata">importlib.metadata</a>
  &#8226;   <a href="#importlib.resources._common">importlib.resources._common</a>
- &#8226;   <a href="#optimizer.py">optimizer.py</a>
  &#8226;   <a href="#psutil._common">psutil._common</a>
  &#8226;   <a href="#pyi_rth_inspect.py">pyi_rth_inspect.py</a>
  &#8226;   <a href="#typing">typing</a>
@@ -5927,7 +5924,6 @@ imports:
   <div class="import">
 imported by:
     <a href="#hashlib">hashlib</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
 
   </div>
 
@@ -6155,8 +6151,6 @@ imported by:
  &#8226;   <a href="#random">random</a>
  &#8226;   <a href="#shutil">shutil</a>
  &#8226;   <a href="#socket">socket</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
  &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#sysconfig">sysconfig</a>
  &#8226;   <a href="#tarfile">tarfile</a>
@@ -6207,9 +6201,6 @@ imported by:
  &#8226;   <a href="#optimizer.py">optimizer.py</a>
  &#8226;   <a href="#pathlib._abc">pathlib._abc</a>
  &#8226;   <a href="#pathlib._local">pathlib._local</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
  &#8226;   <a href="#zipfile._path">zipfile._path</a>
 
   </div>
@@ -6389,12 +6380,12 @@ imports:
   </div>
   <div class="import">
 imported by:
-    <a href="#psutil">psutil</a>
+    <a href="#optimizer.py">optimizer.py</a>
+ &#8226;   <a href="#psutil">psutil</a>
  &#8226;   <a href="#psutil._common">psutil._common</a>
  &#8226;   <a href="#psutil._ntuples">psutil._ntuples</a>
  &#8226;   <a href="#psutil._psutil_windows">psutil._psutil_windows</a>
  &#8226;   <a href="#psutil._pswindows">psutil._pswindows</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
 
   </div>
 
@@ -6841,6 +6832,7 @@ imports:
   <div class="import">
 imported by:
     <a href="#argparse">argparse</a>
+ &#8226;   <a href="#optimizer.py">optimizer.py</a>
  &#8226;   <a href="#tarfile">tarfile</a>
  &#8226;   <a href="#tempfile">tempfile</a>
  &#8226;   <a href="#zipfile">zipfile</a>
@@ -6888,84 +6880,6 @@ imported by:
     <a href="#email.utils">email.utils</a>
  &#8226;   <a href="#psutil">psutil</a>
  &#8226;   <a href="#psutil._common">psutil._common</a>
-
-  </div>
-
-</div>
-
-<div class="node">
-  <a name="src"></a>
-  <a target="code" href="///E:/Projects/sys_optimizer_agent/src/__init__.py" type="text/plain"><tt>src</tt></a>
-<span class="moduletype">Package</span>  <div class="import">
-imported by:
-    <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
-
-  </div>
-
-</div>
-
-<div class="node">
-  <a name="src.cleaner"></a>
-  <a target="code" href="///E:/Projects/sys_optimizer_agent/src/cleaner.py" type="text/plain"><tt>src.cleaner</tt></a>
-<span class="moduletype">SourceModule</span>  <div class="import">
-imports:
-    <a href="#os">os</a>
- &#8226;   <a href="#pathlib">pathlib</a>
- &#8226;   <a href="#src">src</a>
- &#8226;   <a href="#subprocess">subprocess</a>
- &#8226;   <a href="#tempfile">tempfile</a>
- &#8226;   <a href="#time">time</a>
-
-  </div>
-  <div class="import">
-imported by:
-    <a href="#optimizer.py">optimizer.py</a>
-
-  </div>
-
-</div>
-
-<div class="node">
-  <a name="src.guardrails"></a>
-  <a target="code" href="///E:/Projects/sys_optimizer_agent/src/guardrails.py" type="text/plain"><tt>src.guardrails</tt></a>
-<span class="moduletype">SourceModule</span>  <div class="import">
-imports:
-    <a href="#contextlib">contextlib</a>
- &#8226;   <a href="#logging">logging</a>
- &#8226;   <a href="#os">os</a>
- &#8226;   <a href="#pathlib">pathlib</a>
- &#8226;   <a href="#src">src</a>
- &#8226;   <a href="#subprocess">subprocess</a>
- &#8226;   <a href="#sys">sys</a>
- &#8226;   <a href="#time">time</a>
-
-  </div>
-  <div class="import">
-imported by:
-    <a href="#optimizer.py">optimizer.py</a>
-
-  </div>
-
-</div>
-
-<div class="node">
-  <a name="src.metrics"></a>
-  <a target="code" href="///E:/Projects/sys_optimizer_agent/src/metrics.py" type="text/plain"><tt>src.metrics</tt></a>
-<span class="moduletype">SourceModule</span>  <div class="import">
-imports:
-    <a href="#datetime">datetime</a>
- &#8226;   <a href="#pathlib">pathlib</a>
- &#8226;   <a href="#psutil">psutil</a>
- &#8226;   <a href="#src">src</a>
- &#8226;   <a href="#sys">sys</a>
- &#8226;   <a href="#time">time</a>
-
-  </div>
-  <div class="import">
-imported by:
-    <a href="#optimizer.py">optimizer.py</a>
 
   </div>
 
@@ -7167,10 +7081,9 @@ imports:
   <div class="import">
 imported by:
     <a href="#_aix_support">_aix_support</a>
+ &#8226;   <a href="#optimizer.py">optimizer.py</a>
  &#8226;   <a href="#os">os</a>
  &#8226;   <a href="#psutil">psutil</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
 
   </div>
 
@@ -7239,8 +7152,6 @@ imported by:
  &#8226;   <a href="#selectors">selectors</a>
  &#8226;   <a href="#shutil">shutil</a>
  &#8226;   <a href="#socket">socket</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
  &#8226;   <a href="#statistics">statistics</a>
  &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#sysconfig">sysconfig</a>
@@ -7341,7 +7252,6 @@ imports:
   <div class="import">
 imported by:
     <a href="#importlib.resources._common">importlib.resources._common</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
 
   </div>
 
@@ -7423,9 +7333,6 @@ imported by:
  &#8226;   <a href="#psutil">psutil</a>
  &#8226;   <a href="#psutil._pswindows">psutil._pswindows</a>
  &#8226;   <a href="#random">random</a>
- &#8226;   <a href="#src.cleaner">src.cleaner</a>
- &#8226;   <a href="#src.guardrails">src.guardrails</a>
- &#8226;   <a href="#src.metrics">src.metrics</a>
  &#8226;   <a href="#subprocess">subprocess</a>
  &#8226;   <a href="#tarfile">tarfile</a>
  &#8226;   <a href="#threading">threading</a>
@@ -7598,6 +7505,7 @@ imported by:
  &#8226;   <a href="#importlib.resources._common">importlib.resources._common</a>
  &#8226;   <a href="#importlib.resources.abc">importlib.resources.abc</a>
  &#8226;   <a href="#inspect">inspect</a>
+ &#8226;   <a href="#optimizer.py">optimizer.py</a>
 
   </div>
 

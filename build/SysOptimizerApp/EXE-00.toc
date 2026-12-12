@@ -59,7 +59,7 @@
  [],
  False,
  False,
- 1797012494,
+ 1797050221,
  [('run.exe',
    'E:\\Projects\\sys_optimizer_agent\\.venv\\Lib\\site-packages\\PyInstaller\\bootloader\\Windows-64bit-intel\\run.exe',
    'EXECUTABLE')],
